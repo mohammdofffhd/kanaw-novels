@@ -1,0 +1,70 @@
+name: Build Arabic Quran APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Prepare Quran text and Tafseer data
+        run: |
+          mkdir -p app/src/main/assets
+          DATA_URL="https://raw.githubusercontent.com/Abdulazeez-Raja/quran_with_tafseer.data/d0df609f36f52978efaf7fb9856c728653c47dfa/quran.json"
+          LICENSE_URL="https://raw.githubusercontent.com/Abdulazeez-Raja/quran_with_tafseer.data/d0df609f36f52978efaf7fb9856c728653c47dfa/LICENSE"
+          curl --fail --location --retry 3 "$DATA_URL" -o app/src/main/assets/quran.json
+          curl --fail --location --retry 3 "$LICENSE_URL" -o app/src/main/assets/THIRD_PARTY_LICENSE.txt
+          python3 - <<'PY'
+          import json
+          p = "app/src/main/assets/quran.json"
+          data = json.load(open(p, encoding="utf-8"))
+          assert len(data) == 6236, f"Expected 6236 ayahs, got {len(data)}"
+          assert all(x.get("aya_text_emlaey") for x in data), "Arabic display text is missing"
+          assert all(x.get("aya_tafseer") for x in data), "Tafseer data is missing"
+          print("Validated 6,236 Arabic ayahs and Tafseer entries.")
+          PY
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build installable APK
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quran-arabic-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish APK release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-v1.1.${{ github.run_number }}
+          name: القرآن الكريم - إصدار 1.1.${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+          make_latest: true
